@@ -143,12 +143,15 @@ describe('Terrain', () => {
             expect(gap, `${edge.kind} ${edge.id} at ${x.toFixed(1)}, ${z.toFixed(1)}`).toBeLessThan(
               limit,
             );
-            expect(gap).toBeGreaterThan(-5.9);
+            expect(
+              gap,
+              `${edge.kind} ${edge.name} ${edge.id} at ${x.toFixed(1)}, ${z.toFixed(1)} side ${side}`,
+            ).toBeGreaterThan(-5.9);
           }
         }
       }
     }
-  });
+  }, 30_000);
 
   it('lies flat under the middle of a road away from junctions', () => {
     const roads = buildRoadNetwork();

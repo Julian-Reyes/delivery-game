@@ -6,6 +6,7 @@ import { planHillsideMainRoads } from './hillside';
 import { Junctions, addStairs, growStreets } from './streets';
 import { addTerraces } from './terraces';
 import { addCrossStreets } from './crossings';
+import { addLinks } from './links';
 
 /**
  * The whole road network, city and hillside neighborhoods together. Deterministic for a
@@ -58,16 +59,15 @@ export function buildRoadNetwork(seed: number = DEFAULT_MAP_SEED): RoadGraph {
     density: 4,
     junctions,
   });
-  addStairs(
-    plan,
-    [mains.estrada, mains.subida, ...crossings, ...crossroads, ...terraces, ...streets],
-    {
-      seed,
-      area: hillsideArea,
-      groundAt: natural,
-      junctions,
-    },
-  );
+  const grown = [mains.estrada, mains.subida, ...crossings, ...crossroads, ...terraces, ...streets];
+  // Close the loops: join roads that are near on the ground but far apart by road.
+  const links = addLinks(plan, { area: hillsideArea, groundAt: natural, roads: grown, junctions });
+  addStairs(plan, [...grown, ...links], {
+    seed,
+    area: hillsideArea,
+    groundAt: natural,
+    junctions,
+  });
   plan.commit(graph);
   return graph;
 }

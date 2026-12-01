@@ -168,7 +168,7 @@ city) to entrance nodes on the city's edge. From there (`roads/hillside.ts`):
 
 ### Area 1 small streets
 
-Grown from a seed on top of the main roads, in three passes, each checked step by step
+Grown from a seed on top of the main roads, in five passes, each checked step by step
 (on the ground, within its kind's grade and curve limits, inside the area, and far enough
 from every other road to leave a row of houses between):
 
@@ -186,9 +186,19 @@ from every other road to leave a row of houses between):
 - **Grown streets** (`roads/streets.ts`): secondary streets, lanes and alleys that set
   off square from a road, then wander in 8 m steps along the slope at a gentle target
   grade, ending by joining a road ahead or in a turning pad.
-- **Stairs**: straight flights between a road and another road at least 5 m higher, no
-  steeper than 75%, with level landings at each end across the road's width and
-  shoulder.
+- **Link lanes** (`roads/links.ts`): the passes above leave a network that is mostly
+  branches off the main roads, so two doors 40 m apart can be 300 m apart by road. This
+  pass measures that (`roads/distances.ts`, shortest distances along the plan) and, in
+  rounds, joins the most roundabout pairs of nearby roads, and dead ends near another
+  road, with a short lane or alley: square or angled off each road, flat across its bed,
+  then a diagonal climb at up to 25%. Each must save at least 70 m of riding and be 2.4
+  times shorter than the way round, keep a row of small houses (6 m) from other roads,
+  never run over the paving of the roads it joins, and never sit more than 5.5 m above or
+  below a road whose flat bed overlaps its own (the skirts hide only so much).
+- **Stairs** (last): straight flights to a road at least 4 m higher, no steeper than 75%,
+  leaving each road at 37° or more, with level landings across each road's width and
+  shoulder. A long staircase lands on every road its line crosses, as a chain of flights.
+  Ranked by how much walking they save (at least 40 m, and 2.5 times the flight), in rounds.
 
 Roads stacked close above one another on the slope get 6 m concrete retaining walls down
 their edges (the road skirts), so the lower road's bed never shows as a gap under the upper
@@ -198,14 +208,20 @@ Anything joining a road runs level across that road's half-width and shoulder be
 climbing (`approachRun`), so it meets the flat bed the terrain cuts for the road. Where
 two beds overlap, the lower wins, so ground never rises through a road surface.
 
-Seed 1 gives about 1 km of main road, 1 km of lanes, a little secondary street and 80 m of
-stairs; ten seeds all validate cleanly. Generating the network takes about 200 ms on a
-desktop. Autopilot rides from the city to four dead-end pads and along the longest lane
-all arrived, within 2 m of the centreline and never more than 0.27 s in the air.
+Seed 1 gives about 1 km of main road, 2.4 km of lanes and 290 m of stairs; fifteen seeds
+all validate cleanly. Over ten seeds, the links and the reworked stairs took the network
+from 19 dead ends to 18 on average, from 16 independent loops to 19, the median ride
+between two random hillside points from 2.33 times the straight distance to 2.19, and the
+median walk from 2.23 to 2.00; stairs went from 1–3 flights to 1–7. Generating the network
+takes under a second on a desktop. Autopilot rides from the hillside entrance to drop-offs
+all arrived, within 2.2 m of the centreline.
 
-Known gaps: stairs are sparse (they need a clear straight line to a road well uphill);
-blocks between roads are still large in places; the autopilot follows whole edges, so it
-rides to the end of the last one rather than stopping mid-way.
+Known gaps: still roughly 11–24 dead ends per seed and rides about twice the straight
+distance, because the terrace lanes run parallel along the contours, packed at the minimum
+spacing, before anything else crosses them; a structural fix would lay climbing streets
+and stair spines first and let the terraces fill in between. Blocks between roads are
+still large in places; the autopilot follows whole edges, so it rides to the end of the
+last one rather than stopping mid-way.
 
 ### Area 1 buildings and delivery spots
 

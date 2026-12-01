@@ -276,7 +276,8 @@ describe('the hillside network', () => {
     for (let seed = 1; seed <= 10; seed++) {
       expect(validateGraph(buildRoadNetwork(seed), SPAWN.x, SPAWN.z), `seed ${seed}`).toEqual([]);
     }
-  });
+    // Ten full networks, each about a second on a desktop.
+  }, 30_000);
 
   it('is the same for the same seed', () => {
     const again = buildRoadNetwork();

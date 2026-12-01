@@ -4,6 +4,7 @@ import type { AreaId, RoadKind, RoadPoint } from './graph';
 import { filletPath, fitProfile } from './design';
 import type { Control, DesignedRoad, RoadPlan } from './design';
 import { ROAD_SHOULDER } from '../terrain';
+import { PlanDistances } from './distances';
 
 /**
  * Grows the small streets of a favela from its main roads: secondary streets, lanes and
@@ -64,6 +65,25 @@ const STAIR_LANDING = 4;
 /** Stairways at least this far apart at either end. */
 const STAIR_SPACING = 30;
 const MAX_STAIR_GRADE = 0.75;
+/** Longest straight distance a flight may span, landings included. */
+const STAIR_REACH = 100;
+/** A flight must save this much walking, and the way round be this many times longer. */
+const STAIR_MIN_SAVING = 40;
+const STAIR_MIN_RATIO = 2.5;
+const STAIR_ROUNDS = 5;
+const STAIR_TRIES_PER_PAIR = 6;
+/**
+ * A stair landing may be closer to another junction than a street could: people on foot
+ * need no room to turn.
+ */
+const STAIR_JUNCTION_SPACING = 12;
+/** A flight leaves a road at no less than about 37 degrees to it. */
+const STAIR_MIN_SIN = 0.6;
+/** Landing points tried on each road a flight could reach, at least this far apart. */
+const STAIR_TARGETS = 4;
+const STAIR_TARGET_SPREAD = 8;
+/** Flights added in the same round this far apart, as the walking distances go stale. */
+const STAIR_ROUND_SPACING = 60;
 
 /**
  * How far a road joining `road` runs level before it may climb: across that road's
@@ -143,6 +163,59 @@ function segmentGap(ax: number, az: number, bx: number, bz: number, s: Segment):
   );
 }
 
+/** Horizontal distance from a point to a road's centreline. */
+function distanceToRoad(p: { x: number; z: number }, road: DesignedRoad): number {
+  let best = Infinity;
+  for (let i = 1; i < road.points.length; i++) {
+    const a = road.points[i - 1];
+    const b = road.points[i];
+    if (!a || !b) continue;
+    const dx = b.x - a.x;
+    const dz = b.z - a.z;
+    const length2 = dx * dx + dz * dz;
+    const t =
+      length2 > 0 ? Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.z - a.z) * dz) / length2)) : 0;
+    best = Math.min(best, Math.hypot(p.x - (a.x + dx * t), p.z - (a.z + dz * t)));
+  }
+  return best;
+}
+
+/**
+ * Whether a path joining `road` at `junction` runs over that road's paving anywhere but at
+ * the junction, out to where the angle between them (`sine`) has separated them. The
+ * clearance checks excuse the road joined near the junction, so this catches a path that
+ * leaves at a glancing angle or curls back alongside.
+ */
+export function overrunsRoad(
+  path: readonly { x: number; z: number }[],
+  width: number,
+  road: DesignedRoad,
+  junction: { x: number; z: number },
+  sine: number,
+): boolean {
+  const touching = ((road.width ?? ROAD_KINDS[road.kind].width) + width) / 2;
+  const exempt = touching / Math.max(0.17, sine) + 2;
+  return path.some(
+    (p) =>
+      Math.hypot(p.x - junction.x, p.z - junction.z) >= exempt &&
+      distanceToRoad(p, road) < touching + 1,
+  );
+}
+
+/** Where segment ab crosses segment pq, as fractions along each, or null if they miss. */
+function crossingAt(
+  a: { x: number; z: number },
+  b: { x: number; z: number },
+  p: { x: number; z: number },
+  q: { x: number; z: number },
+): { t: number; u: number } | null {
+  const denominator = (b.x - a.x) * (q.z - p.z) - (b.z - a.z) * (q.x - p.x);
+  if (Math.abs(denominator) < 1e-12) return null;
+  const t = ((p.x - a.x) * (q.z - p.z) - (p.z - a.z) * (q.x - p.x)) / denominator;
+  const u = ((p.x - a.x) * (b.z - a.z) - (p.z - a.z) * (b.x - a.x)) / denominator;
+  return t > 0 && t < 1 && u >= 0 && u <= 1 ? { t, u } : null;
+}
+
 /** A junction a new street hangs off: it may come close to that road near that point. */
 interface Anchor {
   road: DesignedRoad;
@@ -164,14 +237,27 @@ export function clearOf(
   width: number,
   pedestrian: boolean,
   anchors: readonly Anchor[],
+  /** Room to leave between road edges; less than a full row of houses for short links. */
+  room: number = HOUSE_ROOM,
 ): boolean {
+  // One lookup for the whole run; each piece then checks only the segments near it.
+  const reach = width / 2 + HOUSE_ROOM + 8;
+  const nearby = [
+    ...index.near(
+      Math.min(ax, bx) - reach,
+      Math.min(az, bz) - reach,
+      Math.max(ax, bx) + reach,
+      Math.max(az, bz) + reach,
+    ),
+  ];
+  if (nearby.length === 0) return true;
   const pieces = Math.max(1, Math.ceil(Math.hypot(bx - ax, bz - az) / PIECE));
   for (let k = 0; k < pieces; k++) {
     const t0 = k / pieces;
     const t1 = (k + 1) / pieces;
     if (
       !clearPiece(
-        index,
+        nearby,
         ax + (bx - ax) * t0,
         az + (bz - az) * t0,
         ax + (bx - ax) * t1,
@@ -179,6 +265,7 @@ export function clearOf(
         width,
         pedestrian,
         anchors,
+        room,
       )
     ) {
       return false;
@@ -188,7 +275,7 @@ export function clearOf(
 }
 
 function clearPiece(
-  index: SegmentIndex,
+  nearby: readonly Segment[],
   ax: number,
   az: number,
   bx: number,
@@ -196,16 +283,23 @@ function clearPiece(
   width: number,
   pedestrian: boolean,
   anchors: readonly Anchor[],
+  houseRoom: number,
 ): boolean {
-  const reach = width / 2 + HOUSE_ROOM + 8;
-  for (const s of index.near(
-    Math.min(ax, bx) - reach,
-    Math.min(az, bz) - reach,
-    Math.max(ax, bx) + reach,
-    Math.max(az, bz) + reach,
-  )) {
-    const room = pedestrian || s.pedestrian ? STAIR_ROOM : HOUSE_ROOM;
+  const x0 = Math.min(ax, bx);
+  const x1 = Math.max(ax, bx);
+  const z0 = Math.min(az, bz);
+  const z1 = Math.max(az, bz);
+  for (const s of nearby) {
+    const room = pedestrian || s.pedestrian ? STAIR_ROOM : houseRoom;
     const needed = (width + s.width) / 2 + room;
+    // Boxes further apart than the room needed can't be too close.
+    if (
+      Math.min(s.ax, s.bx) - x1 >= needed ||
+      x0 - Math.max(s.ax, s.bx) >= needed ||
+      Math.min(s.az, s.bz) - z1 >= needed ||
+      z0 - Math.max(s.az, s.bz) >= needed
+    )
+      continue;
     if (segmentGap(ax, az, bx, bz, s) >= needed) continue;
     const excused = anchors.some(
       (anchor) =>
@@ -243,10 +337,9 @@ export interface StreetOptions {
 export class Junctions {
   private readonly points = new Map<DesignedRoad, { x: number; z: number }[]>();
 
-  spaced(road: DesignedRoad, x: number, z: number): boolean {
-    return (this.points.get(road) ?? []).every(
-      (j) => Math.hypot(j.x - x, j.z - z) >= JUNCTION_SPACING,
-    );
+  /** Whether a new junction at (x, z) keeps its distance from the others on `road`. */
+  spaced(road: DesignedRoad, x: number, z: number, spacing: number = JUNCTION_SPACING): boolean {
+    return (this.points.get(road) ?? []).every((j) => Math.hypot(j.x - x, j.z - z) >= spacing);
   }
 
   mark(road: DesignedRoad, x: number, z: number): void {
@@ -510,8 +603,9 @@ export function growStreets(plan: RoadPlan, options: StreetOptions): DesignedRoa
 }
 
 /**
- * Pedestrian stairs between roads at different heights: short straight flights where the
- * hill makes riding round a long way. Each must clear every other road.
+ * Pedestrian stairs between roads at different heights: straight flights where the hill
+ * makes walking round a long way. The flights that save the most walking go in first, in
+ * rounds, re-measuring the network between rounds. Each must clear every other road.
  */
 export function addStairs(
   plan: RoadPlan,
@@ -525,71 +619,222 @@ export function addStairs(
 ): DesignedRoad[] {
   const random = createRandom(options.seed * 69621 + 3);
   const index = new SegmentIndex();
-  for (const road of roads) index.addRoad(road, false);
+  for (const road of roads) index.addRoad(road, road.kind === 'stairs');
   const width = ROAD_KINDS.stairs.width;
   const used: { x: number; z: number }[] = [];
   const added: DesignedRoad[] = [];
+  const usedNear = (p: { x: number; z: number }, spacing: number, list = used): boolean =>
+    list.some((u) => Math.hypot(u.x - p.x, u.z - p.z) < spacing);
 
-  for (const from of roads) {
-    for (let i = 4; i < from.points.length - 4; i += 3 + Math.floor(random() * 4)) {
-      const a = from.points[i];
-      if (!a || used.some((u) => Math.hypot(u.x - a.x, u.z - a.z) < STAIR_SPACING)) continue;
-      if (!options.junctions.spaced(from, a.x, a.z)) continue;
-      // The nearest point on another road uphill, close enough for a flight of stairs.
-      let best: { road: DesignedRoad; point: RoadPoint; run: number } | null = null;
-      for (const to of roads) {
-        if (to === from) continue;
-        for (const b of to.points) {
-          const run = Math.hypot(b.x - a.x, b.z - a.z);
-          if (run < 14 || run > 120 || b.y - a.y < 5) continue;
-          if (!options.junctions.spaced(to, b.x, b.z)) continue;
-          if (!best || run < best.run) best = { road: to, point: b, run };
+  /** A straight flight from a to b, level across each road first, or null if it does not fit. */
+  const flight = (
+    from: DesignedRoad,
+    a: RoadPoint,
+    to: DesignedRoad,
+    b: RoadPoint,
+  ): RoadPoint[] | null => {
+    const run = Math.hypot(b.x - a.x, b.z - a.z);
+    // One terrain cell further than a road would, since the flight drops away steeply.
+    const fromLevel = approachRun(from) + STAIR_LANDING;
+    const toLevel = approachRun(to) + STAIR_LANDING;
+    const flightRun = run - fromLevel - toLevel;
+    // No flight steeper than a real stairway, about 37 degrees.
+    if (flightRun < 6 || Math.abs(b.y - a.y) / flightRun > MAX_STAIR_GRADE) return null;
+    // A flight leaves each road well off its line: at a glancing angle it would run along
+    // the road's shoulder. The more angled, the further it stays near the road.
+    const across = (road: DesignedRoad, p: RoadPoint): number => {
+      const i = road.points.indexOf(p);
+      const h = headingAt(road.points, i < 0 ? 0 : i);
+      return Math.abs(Math.sin(h) * (b.z - a.z) - Math.cos(h) * (b.x - a.x)) / run;
+    };
+    const sinFrom = across(from, a);
+    const sinTo = across(to, b);
+    if (sinFrom < STAIR_MIN_SIN || sinTo < STAIR_MIN_SIN) return null;
+    const room = (road: DesignedRoad): number =>
+      ((road.width ?? ROAD_KINDS[road.kind].width) + width) / 2 + STAIR_ROOM;
+    const anchors: Anchor[] = [
+      { road: from, x: a.x, z: a.z, radius: fromLevel + 4 + room(from) / sinFrom },
+      { road: to, x: b.x, z: b.z, radius: toLevel + 4 + room(to) / sinTo },
+    ];
+    // The flight must not bury itself or float far off the hill.
+    const steps = Math.ceil(run / 2);
+    const points: RoadPoint[] = [];
+    for (let s = 0; s <= steps; s++) {
+      const t = s / steps;
+      const x = a.x + (b.x - a.x) * t;
+      const z = a.z + (b.z - a.z) * t;
+      const along = Math.min(1, Math.max(0, (t * run - fromLevel) / flightRun));
+      const y = a.y + (b.y - a.y) * along;
+      if (Math.abs(options.groundAt(x, z) - y) > 4) return null;
+      points.push({ x, y, z });
+    }
+    if (overrunsRoad(points, width, from, a, sinFrom) || overrunsRoad(points, width, to, b, sinTo))
+      return null;
+    return clearOf(index, a.x, a.z, b.x, b.z, width, true, anchors) ? points : null;
+  };
+
+  /**
+   * The stops of a staircase from a to b: where its straight line crosses other roads it
+   * lands on them, so a long staircase climbs as flights between the roads it crosses.
+   */
+  const stops = (
+    from: DesignedRoad,
+    a: RoadPoint,
+    to: DesignedRoad,
+    b: RoadPoint,
+  ): { road: DesignedRoad; point: RoadPoint }[] | null => {
+    const crossings: { t: number; road: DesignedRoad; point: RoadPoint }[] = [];
+    for (const road of roads) {
+      if (road === from || road === to || road.kind === 'stairs') continue;
+      for (let i = 1; i < road.points.length; i++) {
+        const p = road.points[i - 1];
+        const q = road.points[i];
+        if (!p || !q) continue;
+        const hit = crossingAt(a, b, p, q);
+        if (!hit) continue;
+        const { t } = hit;
+        // Land on the road's own point nearest the crossing, where the junction goes.
+        const point = hit.u < 0.5 ? p : q;
+        if (!options.junctions.spaced(road, point.x, point.z, STAIR_JUNCTION_SPACING)) return null;
+        if (usedNear(point, STAIR_SPACING)) return null;
+        crossings.push({ t, road, point });
+      }
+    }
+    crossings.sort((p, q) => p.t - q.t);
+    // A road crossed twice would put two landings on it a few metres apart.
+    if (new Set(crossings.map((c) => c.road)).size < crossings.length) return null;
+    return [
+      { road: from, point: a },
+      ...crossings.map(({ road, point }) => ({ road, point })),
+      { road: to, point: b },
+    ];
+  };
+
+  const boxes = new Map(
+    roads.map((road) => [
+      road,
+      {
+        x0: Math.min(...road.points.map((p) => p.x)),
+        x1: Math.max(...road.points.map((p) => p.x)),
+        z0: Math.min(...road.points.map((p) => p.z)),
+        z1: Math.max(...road.points.map((p) => p.z)),
+        y1: Math.max(...road.points.map((p) => p.y)),
+      },
+    ]),
+  );
+  const walking = (): boolean => true;
+  for (let round = 0; round < STAIR_ROUNDS; round++) {
+    const distances = new PlanDistances(plan, walking);
+    const candidates: {
+      from: DesignedRoad;
+      a: RoadPoint;
+      to: DesignedRoad;
+      b: RoadPoint;
+      score: number;
+    }[] = [];
+    for (const from of roads) {
+      if (from.kind === 'stairs') continue;
+      for (let i = 4; i < from.points.length - 4; i += 3 + Math.floor(random() * 3)) {
+        const a = from.points[i];
+        if (!a || usedNear(a, STAIR_SPACING)) continue;
+        if (!options.junctions.spaced(from, a.x, a.z, STAIR_JUNCTION_SPACING)) continue;
+        // The nearest point uphill on each other road that a flight can reach.
+        for (const to of roads) {
+          if (to === from || to.kind === 'stairs') continue;
+          const box = boxes.get(to);
+          if (
+            !box ||
+            a.x < box.x0 - STAIR_REACH ||
+            a.x > box.x1 + STAIR_REACH ||
+            a.z < box.z0 - STAIR_REACH ||
+            a.z > box.z1 + STAIR_REACH ||
+            a.y > box.y1 - 4
+          )
+            continue;
+          const reachable: { point: RoadPoint; run: number }[] = [];
+          for (const b of to.points) {
+            const run = Math.hypot(b.x - a.x, b.z - a.z);
+            if (run < 12 || run > STAIR_REACH || b.y - a.y < 4) continue;
+            const flightRun = run - approachRun(from) - approachRun(to) - 2 * STAIR_LANDING;
+            if (flightRun < 6 || (b.y - a.y) / flightRun > MAX_STAIR_GRADE) continue;
+            if (
+              usedNear(b, STAIR_SPACING) ||
+              !options.junctions.spaced(to, b.x, b.z, STAIR_JUNCTION_SPACING)
+            )
+              continue;
+            reachable.push({ point: b, run });
+          }
+          // The nearest few, spread along the road, so a blocked line has alternatives.
+          reachable.sort((p, q) => p.run - q.run);
+          const targets: { point: RoadPoint; run: number }[] = [];
+          for (const target of reachable) {
+            if (targets.length >= STAIR_TARGETS) break;
+            if (
+              usedNear(
+                target.point,
+                STAIR_TARGET_SPREAD,
+                targets.map((t) => t.point),
+              )
+            )
+              continue;
+            targets.push(target);
+          }
+          for (const { point: b, run } of targets) {
+            const around = distances.route(a, b);
+            if (around < run * STAIR_MIN_RATIO) continue;
+            const score = around - run;
+            if (score >= STAIR_MIN_SAVING) candidates.push({ from, a, to, b, score });
+          }
         }
       }
-      if (!best) continue;
-      const b = best.point;
-      if (used.some((u) => Math.hypot(u.x - b.x, u.z - b.z) < STAIR_SPACING)) continue;
-      // One terrain cell further than a road would, since the flight drops away steeply.
-      const fromLevel = approachRun(from) + STAIR_LANDING;
-      const toLevel = approachRun(best.road) + STAIR_LANDING;
-      const flightRun = best.run - fromLevel - toLevel;
-      // No flight steeper than a real stairway, about 37 degrees.
-      if (flightRun < 6 || (b.y - a.y) / flightRun > MAX_STAIR_GRADE) continue;
-      const anchors: Anchor[] = [
-        { road: from, x: a.x, z: a.z, radius: fromLevel + 4 },
-        { road: best.road, x: b.x, z: b.z, radius: toLevel + 4 },
-      ];
-      if (!clearOf(index, a.x, a.z, b.x, b.z, width, true, anchors)) continue;
-      // Level across each road's width and shoulder, then a straight flight between, which
-      // must not bury itself or float far off the hill.
-      const steps = Math.ceil(best.run / 2);
-      const points: RoadPoint[] = [];
-      let fits = true;
-      for (let s = 0; s <= steps; s++) {
-        const t = s / steps;
-        const x = a.x + (b.x - a.x) * t;
-        const z = a.z + (b.z - a.z) * t;
-        const d = t * best.run;
-        const flight = Math.min(1, Math.max(0, (d - fromLevel) / (best.run - fromLevel - toLevel)));
-        const y = a.y + (b.y - a.y) * flight;
-        if (Math.abs(options.groundAt(x, z) - y) > 4) fits = false;
-        points.push({ x, y, z });
-      }
-      if (!fits) continue;
-      const stairs = plan.add({
-        name: 'Escadaria',
-        kind: 'stairs',
-        area: options.area.area,
-        points,
-      });
-      plan.junction(from, a.x, a.z);
-      plan.junction(best.road, b.x, b.z);
-      options.junctions.mark(from, a.x, a.z);
-      options.junctions.mark(best.road, b.x, b.z);
-      index.addRoad(stairs, true);
-      used.push({ x: a.x, z: a.z }, { x: b.x, z: b.z });
-      added.push(stairs);
     }
+    candidates.sort((p, q) => q.score - p.score);
+
+    const accepted: { x: number; z: number }[] = [];
+    // Many candidates are near copies of each other; try only the best few per pair of roads.
+    const triesPerPair = new Map<string, number>();
+    for (const { from, a, to, b } of candidates) {
+      const pair = `${roads.indexOf(from)}:${roads.indexOf(to)}`;
+      const tries = triesPerPair.get(pair) ?? 0;
+      if (tries >= STAIR_TRIES_PER_PAIR) continue;
+      if (usedNear(a, STAIR_SPACING) || usedNear(b, STAIR_SPACING)) continue;
+      if (usedNear(a, STAIR_ROUND_SPACING, accepted) || usedNear(b, STAIR_ROUND_SPACING, accepted))
+        continue;
+      if (
+        !options.junctions.spaced(from, a.x, a.z, STAIR_JUNCTION_SPACING) ||
+        !options.junctions.spaced(to, b.x, b.z, STAIR_JUNCTION_SPACING)
+      )
+        continue;
+      triesPerPair.set(pair, tries + 1);
+      const chain = stops(from, a, to, b);
+      if (!chain) continue;
+      const flights: RoadPoint[][] = [];
+      for (let k = 1; k < chain.length; k++) {
+        const start = chain[k - 1];
+        const end = chain[k];
+        const points = start && end ? flight(start.road, start.point, end.road, end.point) : null;
+        if (!points) break;
+        flights.push(points);
+      }
+      if (flights.length !== chain.length - 1) continue;
+      for (const points of flights) {
+        const stairs = plan.add({
+          name: 'Escadaria',
+          kind: 'stairs',
+          area: options.area.area,
+          points,
+        });
+        index.addRoad(stairs, true);
+        added.push(stairs);
+      }
+      for (const { road, point } of chain) {
+        plan.junction(road, point.x, point.z);
+        options.junctions.mark(road, point.x, point.z);
+        used.push({ x: point.x, z: point.z });
+        accepted.push({ x: point.x, z: point.z });
+      }
+    }
+    if (accepted.length === 0) break;
   }
   return added;
 }
