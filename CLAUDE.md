@@ -11,7 +11,8 @@ write production-quality code, not demo code.
 
 ## Commands
 
-- `npm run dev` — dev server
+- `npm run dev` — dev server on http://localhost:5293 (fixed port, set in `vite.config.ts`;
+  never 5173, which other projects use)
 - `npm run build` — typecheck, then production build
 - `npm run typecheck` — `tsc --noEmit`
 - `npm run lint` — ESLint and Prettier check (`npm run format` to fix formatting)
