@@ -1,7 +1,7 @@
 import { createRandom } from '../random';
 import { BIKE_TURN_RADIUS, ROAD_KINDS } from './graph';
 import type { RoadPoint } from './graph';
-import { filletPath, fitProfile } from './design';
+import { filletPath, fitProfile, tooSteep } from './design';
 import type { Control, DesignedRoad, RoadPlan } from './design';
 import { SegmentIndex, approachRun, clearOf } from './streets';
 import type { Junctions, StreetArea } from './streets';
@@ -177,6 +177,8 @@ export interface TerraceOptions {
   /** Only terraces between these heights. */
   minY: number;
   maxY: number;
+  /** Shortest terrace that may be joined at one end only, ending in a turning space. */
+  minDeadEnd?: number;
 }
 
 export function addTerraces(plan: RoadPlan, options: TerraceOptions): DesignedRoad[] {
@@ -294,8 +296,13 @@ export function addTerraces(plan: RoadPlan, options: TerraceOptions): DesignedRo
         joins.push(found ? { road: found.road, point: found.point } : null);
       }
       const [startJoin, endJoin] = joins;
-      // A lane nobody can ride into is no use: it needs at least one way in.
-      if (!startJoin && !endJoin) {
+      // A lane nobody can ride into is no use: it needs at least one way in. A dead end
+      // must be long enough to be worth riding into; a short stub only adds a turn-back.
+      const deadEnd = !startJoin || !endJoin;
+      if (
+        (!startJoin && !endJoin) ||
+        (deadEnd && best.length * SPACING < (options.minDeadEnd ?? 0))
+      ) {
         retry.push(run);
         continue;
       }
@@ -336,6 +343,7 @@ export function addTerraces(plan: RoadPlan, options: TerraceOptions): DesignedRo
           end: endJoin ? approachRun(endJoin.road) : 0,
         },
       );
+      if (tooSteep(path, heights, ROAD_KINDS.lane.maxGrade)) continue;
       const points: RoadPoint[] = path.map((p, k) => ({ x: p.x, y: heights[k] ?? level, z: p.z }));
       const first = points[0];
       const last = points[points.length - 1];

@@ -11,6 +11,10 @@ export type Control = readonly [x: number, z: number, radius?: number];
 
 /** Centreline points come out at most this far apart. */
 const SPACING = 2;
+/** Metres over which a fitted profile eases from level up to its full grade. */
+const EASE = 6;
+/** Grade allowed at the very start of the ease, as a share of the full grade. */
+const EASE_FLOOR = 0.25;
 
 /**
  * A smooth path through control points: straight lines joined by circular arcs. Each inner
@@ -173,18 +177,27 @@ export function fitProfile(
       if (endY !== undefined && total - d <= (level.end ?? 0)) v[i] = endY;
     }
   };
+  // Out of a pinned end the grade builds up over EASE metres instead of starting at full
+  // climb: a sharp knee rides badly, and the terrain grid cannot follow it under the road.
+  const easeAt = (d: number): number => {
+    let ease = 1;
+    if (startY !== undefined) ease = Math.min(ease, (d - (level.start ?? 0)) / EASE);
+    if (endY !== undefined) ease = Math.min(ease, (total - d - (level.end ?? 0)) / EASE);
+    return maxGrade * Math.min(1, Math.max(EASE_FLOOR, ease));
+  };
+  const allowed = distance.map((d, i) => (i === 0 ? 0 : easeAt((d + (distance[i - 1] ?? 0)) / 2)));
   const limit = (values: number[]): number[] => {
     const v = values.slice();
     pin(v);
     for (let pass = 0; pass < 2; pass++) {
       for (let i = 1; i < n; i++) {
-        const step = ((distance[i] ?? 0) - (distance[i - 1] ?? 0)) * maxGrade;
+        const step = ((distance[i] ?? 0) - (distance[i - 1] ?? 0)) * (allowed[i] ?? maxGrade);
         const prev = v[i - 1] ?? 0;
         v[i] = Math.min(prev + step, Math.max(prev - step, v[i] ?? 0));
       }
       pin(v);
       for (let i = n - 2; i >= 0; i--) {
-        const step = ((distance[i + 1] ?? 0) - (distance[i] ?? 0)) * maxGrade;
+        const step = ((distance[i + 1] ?? 0) - (distance[i] ?? 0)) * (allowed[i + 1] ?? maxGrade);
         const next = v[i + 1] ?? 0;
         v[i] = Math.min(next + step, Math.max(next - step, v[i] ?? 0));
       }
@@ -202,6 +215,28 @@ export function fitProfile(
     y = limit(smoothed);
   }
   return y;
+}
+
+/**
+ * Whether any step of a fitted profile is steeper than `maxGrade`. fitProfile keeps to the
+ * grade between its pinned ends, but when the ends are too far apart in height for the
+ * length between them the pins win, and the difference lands in one step.
+ */
+export function tooSteep(
+  path: readonly { x: number; z: number }[],
+  heights: readonly number[],
+  maxGrade: number,
+): boolean {
+  for (let i = 1; i < path.length; i++) {
+    const a = path[i - 1];
+    const b = path[i];
+    const ha = heights[i - 1];
+    const hb = heights[i];
+    if (!a || !b || ha === undefined || hb === undefined) continue;
+    const run = Math.hypot(b.x - a.x, b.z - a.z);
+    if (run > 1e-6 && Math.abs(hb - ha) / run > maxGrade + 1e-6) return true;
+  }
+  return false;
 }
 
 export interface DesignedRoad {

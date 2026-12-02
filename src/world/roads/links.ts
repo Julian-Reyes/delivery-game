@@ -3,8 +3,7 @@ import type { RoadPoint } from './graph';
 import { PlanDistances } from './distances';
 import { filletPath, fitProfile } from './design';
 import type { Control, DesignedRoad, RoadPlan } from './design';
-import { SegmentIndex, approachRun, clearOf, overrunsRoad } from './streets';
-import { ROAD_SHOULDER } from '../terrain';
+import { SegmentIndex, approachRun, clearOf, overrunsRoad, stacksOver } from './streets';
 import type { Junctions, StreetArea } from './streets';
 
 /**
@@ -28,9 +27,9 @@ const PLAN_GRADE = 0.21;
 /** Straight out from each road before the link may turn. */
 const MIN_LEAVE = 8;
 /** A link must save at least this much riding between its ends to be worth building. */
-const MIN_SAVING = 70;
+const MIN_SAVING = 50;
 /** And the route it replaces must be this many times longer than the link. */
-const MIN_RATIO = 2.4;
+const MIN_RATIO = 2.0;
 /** Joining a dead end to the network counts as this much saving on top. */
 const DEAD_END_BONUS = 90;
 /** Deepest cutting or highest fill a link may need anywhere along it. */
@@ -39,8 +38,6 @@ const MAX_CUT = 3.5;
 const HOUSE_ROOM = 8;
 /** Room between a link and roads it passes: one row of small houses. */
 const LINK_ROOM = 6;
-/** Most a link may sit above or below a road whose flat bed overlaps its own. */
-const MAX_STACK = 5.5;
 /** How fast a link must climb out of the cutting a main road runs in, per metre. */
 const CUTTING_RECOVERY = 0.06;
 /** Road points sampled for link ends this far apart. */
@@ -255,24 +252,8 @@ export function addLinks(plan: RoadPlan, options: LinkOptions): DesignedRoad[] {
         return null;
     }
 
-    // The terrain is carved flat under each road out past its shoulder, and where two beds
-    // overlap the lower wins; the road skirts hide only so deep a drop at the edge.
     const points = path.map((p, i) => ({ x: p.x, y: heights[i] ?? a.y, z: p.z }));
-    for (const p of points) {
-      const reach = width / 2 + ROAD_SHOULDER * 2 + 8;
-      for (const s of index.near(p.x - reach, p.z - reach, p.x + reach, p.z + reach)) {
-        // The roads joined too: one can curl back under the link. Near the junction their
-        // heights match anyway.
-        const other = s.road;
-        const otherWidth = other.width ?? ROAD_KINDS[other.kind].width;
-        const overlap = (width + otherWidth) / 2 + ROAD_SHOULDER * 2;
-        for (const q of other.points) {
-          if (Math.hypot(q.x - p.x, q.z - p.z) < overlap && Math.abs(q.y - p.y) > MAX_STACK) {
-            return null;
-          }
-        }
-      }
-    }
+    if (stacksOver(index, points, width)) return null;
 
     // Near a junction the clearance check excuses the road joined; still, the link must not
     // run over that road's paving except where they meet (as the validator checks).

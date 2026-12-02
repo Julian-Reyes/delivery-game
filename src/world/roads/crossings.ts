@@ -1,7 +1,7 @@
 import { createRandom } from '../random';
 import { ROAD_KINDS } from './graph';
 import type { RoadPoint } from './graph';
-import { fitProfile, filletPath } from './design';
+import { fitProfile, filletPath, tooSteep } from './design';
 import type { DesignedRoad, RoadPlan } from './design';
 import { SegmentIndex, approachRun, clearOf } from './streets';
 import type { Junctions, StreetArea } from './streets';
@@ -59,6 +59,8 @@ export interface CrossingOptions {
   /** The main roads to cross; crossings join one part of them to another. */
   mains: readonly DesignedRoad[];
   junctions: Junctions;
+  /** Other roads already planned, which crossings keep clear of. */
+  avoid?: readonly DesignedRoad[];
 }
 
 export function addCrossStreets(plan: RoadPlan, options: CrossingOptions): DesignedRoad[] {
@@ -66,6 +68,7 @@ export function addCrossStreets(plan: RoadPlan, options: CrossingOptions): Desig
   const random = createRandom(options.seed * 40692 + 17);
   const index = new SegmentIndex();
   for (const road of mains) index.addRoad(road, false);
+  for (const road of options.avoid ?? []) index.addRoad(road, road.kind === 'stairs');
   const lengths = new Map(mains.map((road) => [road, chainage(road.points)]));
   const added: DesignedRoad[] = [];
 
@@ -122,6 +125,7 @@ export function addCrossStreets(plan: RoadPlan, options: CrossingOptions): Desig
       start: approachRun(from),
       end: approachRun(target.road),
     });
+    if (tooSteep(path, heights, ROAD_KINDS[kind].maxGrade)) return null;
     // A straight cut across the slope must still sit on the hill, not tunnel through it.
     for (const [k, p] of path.entries()) {
       if (Math.abs(groundAt(p.x, p.z) - (heights[k] ?? 0)) > 6) return null;

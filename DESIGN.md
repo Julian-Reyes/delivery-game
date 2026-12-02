@@ -168,11 +168,20 @@ city) to entrance nodes on the city's edge. From there (`roads/hillside.ts`):
 
 ### Area 1 small streets
 
-Grown from a seed on top of the main roads, in five passes, each checked step by step
+Grown from a seed on top of the main roads, in six passes, each checked step by step
 (on the ground, within its kind's grade and curve limits, inside the area, and far enough
 from every other road to leave a row of houses between):
 
-- **Cross streets** (`roads/crossings.ts`, first): straight streets cutting diagonally
+- **Climbing streets** (`roads/spines.ts`, first): ladeiras, the lanes that go up the
+  hill rather than along it. One carries straight on from any road that stops in the open
+  (the Estrada's top square), then one climbs each strip of the hill, about 95 m wide, with
+  a strip down each side where the contours run out. Each zigzags within its strip at about
+  17%, with tight hairpins (a wide one on a 30–40% slope would spend too long heading
+  straight up it), steering step by step to stay near the ground and keeping its own legs
+  apart until they are close in height. Where it meets a road it crosses and carries on,
+  so every road it passes joins a loop; it ends at the top of the neighborhood or in a
+  turning pad. A profile that comes out too steep or too deep is cut short, not dropped.
+- **Cross streets** (`roads/crossings.ts`): straight streets cutting diagonally
   across the main roads from one leg to another, where the grade allows; then
   **crossroads**, a street grown off both sides of the same point on a main road, crossing
   it on a 40° diagonal (square on would climb the whole 28% slope). About 15–20 junctions
@@ -180,7 +189,10 @@ from every other road to leave a row of houses between):
 - **Terrace lanes** (`roads/terraces.ts`, 3 m): traced from contour lines of the ground
   every 5.5 m of height, smoothed, trimmed wherever they would crowd a road or bend too
   tightly, then joined at each end to the nearest road within reach by a short connector
-  at up to 22%, or ended in a turning pad. A lane with no way in is dropped. They are
+  at up to 22%, or ended in a turning pad. A lane with no way in is dropped, and so is one
+  with only one way in unless it is at least 150 m long (a short stub only adds a dead end;
+  the same rule applies to crossroads and grown streets). With climbing streets running up
+  the hill, most terraces reach a road at both ends. They are
   level, so they sit on the ground with almost no cut or fill: the shelves houses are
   built on.
 - **Grown streets** (`roads/streets.ts`): secondary streets, lanes and alleys that set
@@ -191,7 +203,7 @@ from every other road to leave a row of houses between):
   pass measures that (`roads/distances.ts`, shortest distances along the plan) and, in
   rounds, joins the most roundabout pairs of nearby roads, and dead ends near another
   road, with a short lane or alley: square or angled off each road, flat across its bed,
-  then a diagonal climb at up to 25%. Each must save at least 70 m of riding and be 2.4
+  then a diagonal climb at up to 25%. Each must save at least 50 m of riding and be 2
   times shorter than the way round, keep a row of small houses (6 m) from other roads,
   never run over the paving of the roads it joins, and never sit more than 5.5 m above or
   below a road whose flat bed overlaps its own (the skirts hide only so much).
@@ -205,21 +217,24 @@ their edges (the road skirts), so the lower road's bed never shows as a gap unde
 one.
 
 Anything joining a road runs level across that road's half-width and shoulder before
-climbing (`approachRun`), so it meets the flat bed the terrain cuts for the road. Where
-two beds overlap, the lower wins, so ground never rises through a road surface.
+climbing (`approachRun`), so it meets the flat bed the terrain cuts for the road, then
+eases into its grade over 6 m (stairs over 3 m) instead of kinking: the 4 m terrain grid
+cannot follow a sharp knee, and the ground would poke through the road there. Where two
+beds overlap, the lower wins, so ground never rises through a road surface. Every fitted
+profile is checked step by step against its kind's grade (`tooSteep`) before it is kept.
 
-Seed 1 gives about 1 km of main road, 2.4 km of lanes and 290 m of stairs; fifteen seeds
-all validate cleanly. Over ten seeds, the links and the reworked stairs took the network
-from 19 dead ends to 18 on average, from 16 independent loops to 19, the median ride
-between two random hillside points from 2.33 times the straight distance to 2.19, and the
-median walk from 2.23 to 2.00; stairs went from 1–3 flights to 1–7. Generating the network
-takes under a second on a desktop. Autopilot rides from the hillside entrance to drop-offs
-all arrived, within 2.2 m of the centreline.
+Seed 1 gives about 3.6 km of rideable hillside road (1 km of it main road); fifteen seeds
+all validate cleanly. Over ten seeds, laying climbing streets first took the network from
+18 dead ends on average to 8 (6–9 per seed), from 3.0 km of rideable road to 3.5 km
+(the top of the hill, above the Estrada, now has streets), and from 19 independent loops
+to 21. Between the same points on the original roads, rides are about as roundabout as
+before (median 2.13 times the straight distance, was 2.16); between random points they
+are longer (2.5, was 2.2), because the new streets at the top are reached by long climbs.
+Generating the network takes about 0.9 s on a desktop.
 
-Known gaps: still roughly 11–24 dead ends per seed and rides about twice the straight
-distance, because the terrace lanes run parallel along the contours, packed at the minimum
-spacing, before anything else crosses them; a structural fix would lay climbing streets
-and stair spines first and let the terraces fill in between. Blocks between roads are
+Known gaps: rides are still about twice the straight distance; links and stairs could do
+more now there is more to join. Climbing streets wind more than a hand-laid one would, and
+some seeds (4) are sparser between the Estrada's legs. Blocks between roads are
 still large in places; the autopilot follows whole edges, so it rides to the end of the
 last one rather than stopping mid-way.
 

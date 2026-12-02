@@ -1,7 +1,7 @@
 import { createRandom } from '../random';
 import { BIKE_TURN_RADIUS, ROAD_KINDS } from './graph';
 import type { AreaId, RoadKind, RoadPoint } from './graph';
-import { filletPath, fitProfile } from './design';
+import { filletPath, fitProfile, tooSteep } from './design';
 import type { Control, DesignedRoad, RoadPlan } from './design';
 import { ROAD_SHOULDER } from '../terrain';
 import { PlanDistances } from './distances';
@@ -62,6 +62,8 @@ const END_CLEARANCE = 30;
 const PAD_RADIUS = Math.ceil(BIKE_TURN_RADIUS * 10) / 10 + 0.4;
 /** Level landing at each end of a stair flight, beyond the road's own approach. */
 const STAIR_LANDING = 4;
+/** Metres over which a flight eases from its landing into its full pitch. */
+const STAIR_EASE = 3;
 /** Stairways at least this far apart at either end. */
 const STAIR_SPACING = 30;
 const MAX_STAIR_GRADE = 0.75;
@@ -84,6 +86,18 @@ const STAIR_TARGETS = 4;
 const STAIR_TARGET_SPREAD = 8;
 /** Flights added in the same round this far apart, as the walking distances go stale. */
 const STAIR_ROUND_SPACING = 60;
+
+/**
+ * Share of a flight's climb done at `u` (0 to 1 along it): a steady pitch, eased in and
+ * out over `ease` of its length at each end with parabolic bends.
+ */
+function easedFlight(u: number, ease: number): number {
+  if (ease <= 0) return u;
+  const pitch = 1 / (1 - ease);
+  if (u < ease) return (pitch * u * u) / (2 * ease);
+  if (u > 1 - ease) return 1 - (pitch * (1 - u) * (1 - u)) / (2 * ease);
+  return pitch * (u - ease / 2);
+}
 
 /**
  * How far a road joining `road` runs level before it may climb: across that road's
@@ -200,6 +214,51 @@ export function overrunsRoad(
       Math.hypot(p.x - junction.x, p.z - junction.z) >= exempt &&
       distanceToRoad(p, road) < touching + 1,
   );
+}
+
+/** Most a new road may sit above or below a road whose flat bed overlaps its own. */
+const MAX_STACK = 5.5;
+
+/**
+ * Whether a new road would sit too far above or below a road it passes close to. The
+ * terrain is carved flat under each road out past its shoulder, and where two beds overlap
+ * the lower wins; the road skirts hide only so deep a drop at the edge. Checks the roads
+ * joined too: one can curl back under the new road. Near a junction their heights match.
+ */
+export function stacksOver(
+  index: SegmentIndex,
+  points: readonly RoadPoint[],
+  width: number,
+): boolean {
+  // Its own legs too, where it doubles back in a hairpin. Points close along the road are
+  // within the grade of each other, so only the far leg can fail.
+  const own = width + ROAD_SHOULDER * 2;
+  for (let i = 0; i < points.length; i++) {
+    const p = points[i];
+    if (!p) continue;
+    for (let j = i + 1; j < points.length; j++) {
+      const q = points[j];
+      if (q && Math.abs(q.y - p.y) > MAX_STACK && Math.hypot(q.x - p.x, q.z - p.z) < own) {
+        return true;
+      }
+    }
+  }
+  for (const p of points) {
+    const reach = width / 2 + ROAD_SHOULDER * 2 + 8;
+    const roads = new Set<DesignedRoad>();
+    for (const s of index.near(p.x - reach, p.z - reach, p.x + reach, p.z + reach))
+      roads.add(s.road);
+    for (const other of roads) {
+      const otherWidth = other.width ?? ROAD_KINDS[other.kind].width;
+      const overlap = (width + otherWidth) / 2 + ROAD_SHOULDER * 2;
+      for (const q of other.points) {
+        if (Math.hypot(q.x - p.x, q.z - p.z) < overlap && Math.abs(q.y - p.y) > MAX_STACK) {
+          return true;
+        }
+      }
+    }
+  }
+  return false;
 }
 
 /** Where segment ab crosses segment pq, as fractions along each, or null if they miss. */
@@ -328,6 +387,8 @@ export interface StreetOptions {
   /** Other roads already planned that new streets must keep clear of. */
   avoid?: readonly DesignedRoad[];
   junctions: Junctions;
+  /** Shortest street that may end in a turning space instead of meeting another road. */
+  minDeadEnd?: number;
 }
 
 /**
@@ -504,6 +565,7 @@ export function growStreets(plan: RoadPlan, options: StreetOptions): DesignedRoa
     } catch {
       return null;
     }
+    if (!end && length < (options.minDeadEnd ?? 0)) return null;
     if (!end) {
       // The turning space needs room too.
       const pad = PAD_RADIUS + HOUSE_ROOM / 2;
@@ -520,6 +582,7 @@ export function growStreets(plan: RoadPlan, options: StreetOptions): DesignedRoa
       start: approachRun(host),
       end: end ? approachRun(end.road) : 0,
     });
+    if (tooSteep(path, heights, spec.maxGrade)) return null;
     // The fitted profile must still sit on the ground.
     let along = 0;
     for (const [i, p] of path.entries()) {
@@ -638,8 +701,12 @@ export function addStairs(
     const fromLevel = approachRun(from) + STAIR_LANDING;
     const toLevel = approachRun(to) + STAIR_LANDING;
     const flightRun = run - fromLevel - toLevel;
+    // The flight eases out of each landing rather than kinking: the terrain grid cannot
+    // follow a sharp knee under it. The share of the flight spent easing at each end:
+    const ease = flightRun > 0 ? Math.min(0.3, STAIR_EASE / flightRun) : 0;
     // No flight steeper than a real stairway, about 37 degrees.
-    if (flightRun < 6 || Math.abs(b.y - a.y) / flightRun > MAX_STAIR_GRADE) return null;
+    if (flightRun < 6 || Math.abs(b.y - a.y) / (flightRun * (1 - ease)) > MAX_STAIR_GRADE)
+      return null;
     // A flight leaves each road well off its line: at a glancing angle it would run along
     // the road's shoulder. The more angled, the further it stays near the road.
     const across = (road: DesignedRoad, p: RoadPoint): number => {
@@ -663,8 +730,8 @@ export function addStairs(
       const t = s / steps;
       const x = a.x + (b.x - a.x) * t;
       const z = a.z + (b.z - a.z) * t;
-      const along = Math.min(1, Math.max(0, (t * run - fromLevel) / flightRun));
-      const y = a.y + (b.y - a.y) * along;
+      const u = Math.min(1, Math.max(0, (t * run - fromLevel) / flightRun));
+      const y = a.y + (b.y - a.y) * easedFlight(u, ease);
       if (Math.abs(options.groundAt(x, z) - y) > 4) return null;
       points.push({ x, y, z });
     }
