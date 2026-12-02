@@ -17,6 +17,7 @@ import {
   surfaceHeightAt,
 } from './layout';
 import { WORLD } from './terrain';
+import type { Hump } from './roads/humps';
 
 /** Street furniture, vegetation, parked cars, the beach and the offshore islands. */
 
@@ -80,6 +81,45 @@ export function addSpeedBumps(extras: GeoBuilder): void {
           point(u + 1, b[0], b[1]),
           point(u + 1, a[0], a[1]),
           point(u, a[0], a[1]),
+          color,
+        );
+      }
+    }
+  }
+}
+
+/**
+ * Lombadas on the favela roads, the same humps as in the city, laid across the road along
+ * its slope. They sit a hair above the road strip, which is lifted a few millimetres per
+ * edge so junctions do not flicker.
+ */
+export function addRoadHumps(extras: GeoBuilder, humps: readonly Hump[]): void {
+  extras.resetFrame();
+  const LIFT = 0.025;
+  for (const hump of humps) {
+    const fx = Math.sin(hump.heading);
+    const fz = Math.cos(hump.heading);
+    // `u` across the road (to the left, facing along it), `v` along it.
+    const point = (u: number, v: number, rise: number): Vec3 => [
+      hump.x + fz * u + fx * v,
+      hump.y + hump.grade * v + LIFT + rise,
+      hump.z - fx * u + fz * v,
+    ];
+    const half = hump.width / 2;
+    const stripes = Math.max(2, Math.round(hump.width));
+    for (let s = 0; s < stripes; s++) {
+      const u0 = -half + (hump.width * s) / stripes;
+      const u1 = -half + (hump.width * (s + 1)) / stripes;
+      const color = s % 2 === 0 ? 0xe3b21f : 0x26262a;
+      for (let i = 0; i + 1 < BUMP_PROFILE.length; i++) {
+        const a = BUMP_PROFILE[i];
+        const b = BUMP_PROFILE[i + 1];
+        if (!a || !b) continue;
+        extras.quad(
+          point(u0, b[0], b[1]),
+          point(u1, b[0], b[1]),
+          point(u1, a[0], a[1]),
+          point(u0, a[0], a[1]),
           color,
         );
       }

@@ -30,6 +30,7 @@ import {
   addParkedCars,
   addPolesAndWires,
   addRamps,
+  addRoadHumps,
   addSpeedBumps,
   addVegetation,
 } from './props';
@@ -40,6 +41,7 @@ import { addFavelaProps } from './favelaProps';
 import { addHouses } from './houseMesh';
 import type { HousePlan } from './houses';
 import { PAVED, buildRoadGeometry } from './roadMesh';
+import { planHumps } from './roads/humps';
 import type { RoadGraph } from './roads/graph';
 import type { Terrain } from './terrain';
 import { buildTerrainGeometry } from './terrainMesh';
@@ -186,6 +188,7 @@ export class World {
     city.resetFrame();
     const ground = buildGround(city, bakeShade(buildings));
     addSpeedBumps(extras);
+    addRoadHumps(extras, planHumps(roads, seed));
     addRamps(extras);
     addPolesAndWires(city, wires, random);
     addBunting(city, wires);

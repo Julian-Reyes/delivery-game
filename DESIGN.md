@@ -219,6 +219,12 @@ the matching ground texture, laid along the road so cobble rows and joints run a
 one mesh per paving (three draw calls). `roads/surfaceMap.ts` answers what the road under a
 point is paved with, from a hash grid, so the cobblestone rumble plays on the hillside too.
 
+Lombadas (`roads/humps.ts`): the same yellow and black humps as in the city, across the
+main and secondary roads and the lanes about every 110, 80 and 70 m, only on straight
+stretches no steeper than 18% and at least 18 m from junctions and road ends. Seed 1 gets
+26. They are built into the extras mesh, which is also a ground collider, so the bike rides
+over them like the city's and the cargo model will feel them as jolts.
+
 Roads stacked close above one another on the slope get 6 m concrete retaining walls down
 their edges (the road skirts), so the lower road's bed never shows as a gap under the upper
 one.
