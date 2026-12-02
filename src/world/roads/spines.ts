@@ -417,7 +417,14 @@ export function addSpines(plan: RoadPlan, options: SpineOptions): DesignedRoad[]
     const points = path.map((p, k) => ({ x: p.x, y: heights[k] ?? 0, z: p.z }));
     if (stacksOver(index, points, width)) return null;
 
-    const road = plan.add({ name: 'Ladeira', kind: 'lane', area: area.area, points });
+    // Paralelepípedo: granite setts grip on a steep climb where smooth concrete would not.
+    const road = plan.add({
+      name: 'Ladeira',
+      kind: 'lane',
+      surface: 'cobble',
+      area: area.area,
+      points,
+    });
     plan.junction(host, a.x, a.z);
     if (!start.through) junctions.mark(host, a.x, a.z);
     if (end) {

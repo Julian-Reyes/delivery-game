@@ -212,6 +212,13 @@ from every other road to leave a row of houses between):
   shoulder. A long staircase lands on every road its line crosses, as a chain of flights.
   Ranked by how much walking they save (at least 40 m, and 2.5 times the flight), in rounds.
 
+Paving follows the kind of road (`defaultSurface` in `roads/graph.ts`): the main and
+secondary roads are asphalt, lanes and alleys poured concrete with slab joints and cracks,
+and the climbing streets cobbled (paralelepípedo). `roadMesh.ts` draws each road strip with
+the matching ground texture, laid along the road so cobble rows and joints run across it,
+one mesh per paving (three draw calls). `roads/surfaceMap.ts` answers what the road under a
+point is paved with, from a hash grid, so the cobblestone rumble plays on the hillside too.
+
 Roads stacked close above one another on the slope get 6 m concrete retaining walls down
 their edges (the road skirts), so the lower road's bed never shows as a gap under the upper
 one.

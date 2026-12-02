@@ -27,6 +27,17 @@ export type AreaId = 'city' | 'hillside' | 'niemeyer' | 'vidigal';
 
 export type RoadSurface = 'asphalt' | 'cobble' | 'concrete' | 'steps';
 
+/**
+ * What a road is paved with unless it says otherwise: the city and the bigger favela roads
+ * are asphalt, the lanes and alleys poured concrete, stairs steps. (The climbing streets
+ * choose cobbles themselves.)
+ */
+export function defaultSurface(kind: RoadKind): RoadSurface {
+  if (kind === 'stairs') return 'steps';
+  if (kind === 'lane' || kind === 'alley') return 'concrete';
+  return 'asphalt';
+}
+
 export interface RoadKindSpec {
   /** Kerb-to-kerb width, in metres. */
   width: number;
@@ -165,7 +176,7 @@ export class RoadGraph {
       to,
       kind: options.kind,
       area: options.area,
-      surface: options.surface ?? (options.kind === 'stairs' ? 'steps' : 'asphalt'),
+      surface: options.surface ?? defaultSurface(options.kind),
       width: options.width ?? spec.width,
       points,
       length: horizontalLength(points),

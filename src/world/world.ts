@@ -39,7 +39,7 @@ import { FavelaLife } from './favelaLife';
 import { addFavelaProps } from './favelaProps';
 import { addHouses } from './houseMesh';
 import type { HousePlan } from './houses';
-import { buildRoadGeometry } from './roadMesh';
+import { PAVED, buildRoadGeometry } from './roadMesh';
 import type { RoadGraph } from './roads/graph';
 import type { Terrain } from './terrain';
 import { buildTerrainGeometry } from './terrainMesh';
@@ -246,6 +246,17 @@ export class World {
     const roadMesh = new Mesh(roadGeometry.surfaces.build(), paint);
     roadMesh.receiveShadow = true;
     scene.add(roadMesh);
+    // The road strips: one textured mesh per paving.
+    for (const paving of PAVED) {
+      const builder = roadGeometry.paved[paving];
+      if (builder.triangleCount === 0) continue;
+      const mesh = new Mesh(
+        builder.build(),
+        new MeshLambertMaterial({ map: textures[paving], vertexColors: true }),
+      );
+      mesh.receiveShadow = true;
+      scene.add(mesh);
+    }
     scene.add(new Mesh(city.build(), paint));
 
     const extrasMesh = new Mesh(extras.build(), paint);

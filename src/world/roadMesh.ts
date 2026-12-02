@@ -1,13 +1,30 @@
 import { GeoBuilder } from './geo';
 import type { RoadEdge, RoadGraph, RoadKind } from './roads/graph';
 import { inCity } from './terrain';
+import { GROUND_TILE_METRES } from './textures';
 
 /**
  * Road surfaces for everything outside the original city, built straight from the road
- * graph: a strip along each centreline, a concrete retaining wall down each side (so a road
- * perched above the lane below it, or on a fill, never shows daylight underneath), and a
- * disc at every turning pad.
+ * graph: a strip along each centreline, textured for what it is paved with, a concrete
+ * retaining wall down each side (so a road perched above the lane below it, or on a fill,
+ * never shows daylight underneath), and a disc at every turning pad.
  */
+
+/** Surfaces drawn with a ground texture, one mesh each; stairs keep their flat colour. */
+export const PAVED = ['asphalt', 'cobble', 'concrete'] as const;
+export type Paved = (typeof PAVED)[number];
+
+function isPaved(surface: string): surface is Paved {
+  return (PAVED as readonly string[]).includes(surface);
+}
+
+/** Textures carry the colour; the vertex colour only shades it a little, per kind. */
+const PAVED_TINT: Partial<Record<RoadKind, number>> = {
+  main: 0xf4f4f4,
+  secondary: 0xffffff,
+  lane: 0xffffff,
+  alley: 0xf0ede8,
+};
 
 const SURFACE_COLORS: Record<RoadKind, number> = {
   avenue: 0x3a3a3c,
@@ -27,6 +44,8 @@ const PAD_SEGMENTS = 20;
 
 export interface RoadGeometry {
   surfaces: GeoBuilder;
+  /** The road strips themselves, one textured builder per paving. */
+  paved: Record<Paved, GeoBuilder>;
   colliderPositions: Float32Array;
   colliderIndices: Uint32Array;
 }
@@ -41,6 +60,11 @@ function lift(edge: RoadEdge): number {
 
 export function buildRoadGeometry(graph: RoadGraph): RoadGeometry {
   const surfaces = new GeoBuilder();
+  const paved: Record<Paved, GeoBuilder> = {
+    asphalt: new GeoBuilder(true),
+    cobble: new GeoBuilder(true),
+    concrete: new GeoBuilder(true),
+  };
   const colliderPositions: number[] = [];
   const colliderIndices: number[] = [];
 
@@ -56,6 +80,11 @@ export function buildRoadGeometry(graph: RoadGraph): RoadGeometry {
     const color = SURFACE_COLORS[edge.kind];
     const raise = lift(edge);
     const points = edge.points;
+    const paving = isPaved(edge.surface) ? edge.surface : null;
+    const tile = paving ? GROUND_TILE_METRES[paving] : 1;
+    const across = edge.width / tile;
+    // Texture runs along the road, so cobble rows and slab joints lie across it.
+    let along = 0;
 
     // Cross-section at each point, perpendicular to the averaged direction there.
     const left: [number, number, number][] = [];
@@ -96,7 +125,27 @@ export function buildRoadGeometry(graph: RoadGraph): RoadGeometry {
       const ro1 = rightOut[i];
       if (!l0 || !l1 || !r0 || !r1 || !lo0 || !lo1 || !ro0 || !ro1) continue;
       const shade = 0.96 + 0.08 * (((i * 7919) % 13) / 13);
-      surfaces.quad(r0, r1, l1, l0, color, [shade, shade, shade, shade]);
+      const v0 = along / tile;
+      along += Math.hypot(b.x - a.x, b.z - a.z);
+      const v1 = along / tile;
+      if (paving) {
+        paved[paving].quad(
+          r0,
+          r1,
+          l1,
+          l0,
+          PAVED_TINT[edge.kind] ?? 0xffffff,
+          [shade, shade, shade, shade],
+          [
+            [across, v0],
+            [across, v1],
+            [0, v1],
+            [0, v0],
+          ],
+        );
+      } else {
+        surfaces.quad(r0, r1, l1, l0, color, [shade, shade, shade, shade]);
+      }
       collide([r0, r1, l1, l0]);
       if (apron > 0) {
         surfaces.quad(l0, l1, lo1, lo0, APRON_COLOR, [shade, shade, shade, shade]);
@@ -140,6 +189,7 @@ export function buildRoadGeometry(graph: RoadGraph): RoadGeometry {
 
   return {
     surfaces,
+    paved,
     colliderPositions: new Float32Array(colliderPositions),
     colliderIndices: new Uint32Array(colliderIndices),
   };

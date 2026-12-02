@@ -162,6 +162,44 @@ const lot: Painter = (ctx, random) => {
   speckle(ctx, random, 3600, ['#9c968b', '#7d776d', '#a59f94', '#6f6a61'], 3);
 };
 
+/**
+ * Poured concrete for the favela lanes: pale, blotchy where it was patched and worn, with
+ * the joints between slabs running across the lane.
+ */
+const concrete: Painter = (ctx, random) => {
+  ctx.fillStyle = '#a39d92';
+  ctx.fillRect(0, 0, SIZE, SIZE);
+  speckle(ctx, random, 4200, ['#b0aa9f', '#958f85', '#aaa499', '#8a857c'], 2);
+  // Patches and tyre-worn darker streaks.
+  for (let i = 0; i < 7; i++) {
+    const tone = random() < 0.5 ? '60,56,50' : '200,195,185';
+    ctx.fillStyle = `rgba(${tone},${(0.06 + random() * 0.08).toFixed(3)})`;
+    const x = random() * SIZE;
+    const y = random() * SIZE;
+    const w = 20 + random() * 60;
+    const h = 14 + random() * 40;
+    // Drawn three times across the edge so it wraps seamlessly.
+    for (const dx of [-SIZE, 0, SIZE]) ctx.fillRect(x + dx - w / 2, y - h / 2, w, h);
+  }
+  // A slab joint across the lane once per repeat, and a crack or two.
+  ctx.fillStyle = 'rgba(55,52,46,0.6)';
+  ctx.fillRect(0, SIZE - 2, SIZE, 2);
+  ctx.strokeStyle = 'rgba(55,52,46,0.45)';
+  ctx.lineWidth = 1;
+  for (let i = 0; i < 3; i++) {
+    let x = random() * SIZE;
+    let y = random() * SIZE;
+    ctx.beginPath();
+    ctx.moveTo(x, y);
+    for (let j = 0; j < 5; j++) {
+      x += (random() - 0.5) * 30;
+      y += (random() - 0.5) * 30;
+      ctx.lineTo(x, y);
+    }
+    ctx.stroke();
+  }
+};
+
 const grass: Painter = (ctx, random) => {
   ctx.fillStyle = '#5e9a45';
   ctx.fillRect(0, 0, SIZE, SIZE);
@@ -176,6 +214,7 @@ export interface GroundTextures {
   sand: CanvasTexture;
   lot: CanvasTexture;
   grass: CanvasTexture;
+  concrete: CanvasTexture;
 }
 
 export function createGroundTextures(anisotropy: number): GroundTextures {
@@ -187,6 +226,7 @@ export function createGroundTextures(anisotropy: number): GroundTextures {
     sand: tiling(paint(SIZE, SIZE, 15, sand), anisotropy),
     lot: tiling(paint(SIZE, SIZE, 16, lot), anisotropy),
     grass: tiling(paint(SIZE, SIZE, 17, grass), anisotropy),
+    concrete: tiling(paint(SIZE, SIZE, 18, concrete), anisotropy),
   };
 }
 
@@ -199,6 +239,7 @@ export const GROUND_TILE_METRES: Record<keyof GroundTextures, number> = {
   sand: 10,
   lot: 10,
   grass: 5,
+  concrete: 4,
 };
 
 // --- Shop signs -------------------------------------------------------------------------

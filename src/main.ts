@@ -19,6 +19,7 @@ import { Minimap } from './ui/minimap';
 import { SettingsMenu } from './ui/settingsMenu';
 import { planBuildings } from './world/buildings';
 import { HALF, SPAWN, surfaceAt } from './world/layout';
+import { SurfaceMap } from './world/roads/surfaceMap';
 import { isRideable, nearestOnGraph, pointAlong } from './world/roads/graph';
 import { DEFAULT_MAP_SEED, buildRoadNetwork } from './world/roads/network';
 import { validateGraph } from './world/roads/validate';
@@ -112,6 +113,8 @@ async function boot(): Promise<void> {
   const rider = new Rider(physics, SPAWN);
   world.scene.add(rider.object);
   const traffic = new Traffic(roads, { seed, cars: 22, bikes: 30, avoid: SPAWN });
+  // What the road under the bike is paved with, outside the city grid (which has its own).
+  const paving = new SurfaceMap(roads, (edge) => edge.area !== 'city');
   const trafficView = new TrafficView(world.scene, physics, traffic);
   const chase = new ChaseCamera(physics);
   // Developer tool only: fly over the layout to inspect it.
@@ -271,7 +274,8 @@ async function boot(): Promise<void> {
         frameDt,
       );
       const { x, z } = rider.pose;
-      const cobbles = Math.abs(x) < HALF && Math.abs(z) < HALF && surfaceAt(x, z) === 'cobble';
+      const inCityGrid = Math.abs(x) < HALF && Math.abs(z) < HALF;
+      const cobbles = inCityGrid ? surfaceAt(x, z) === 'cobble' : paving.at(x, z) === 'cobble';
       audio.update(frameDt, rider.telemetry, rider.engine, cobbles, rider.takeLanding());
     },
     stats(frameMs, cpuMs): void {
