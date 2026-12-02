@@ -404,11 +404,14 @@ Folders are created when their step is built.
 motorbikes on the favela's roads, lanes and alleys, stepped at the fixed 60 Hz rate. They
 follow the road graph on the right-hand side (on the avenue, two lanes each way, the outer
 one clear of the parked cars; on the favela roads, clear of the parked cars there), pick a
-road at random at each junction, turn round at dead ends, and cars reaching a tunnel mouth
-come back out of the other one. Speeds come from the road kind and slow for bends (sideways
-grip) and junctions; each vehicle keeps a gap to what is in front of it in its corridor,
-always stops for the player, and two vehicles stuck nose to nose edge past each other
-after a couple of seconds.
+road at random as each junction comes up, turn round at dead ends, and cars reaching a
+tunnel mouth come back out of the other one. Speeds come from the road kind and slow for
+bends (sideways grip) and junctions; each vehicle keeps a gap to what is in front of it in
+its corridor, and to anything just round the corner on the road it is turning into, and
+always stops for the player. Two vehicles stuck crossing nose to nose edge past each other
+after a couple of seconds; waiting in a queue behind someone going the same way never
+counts as stuck. The player starts in the right-hand lane, so traffic queues behind the
+bike rather than stopping head on in front of it.
 
 `traffic/trafficView.ts` draws them as instanced meshes (car, van, motorbike, rider), tinted
 per vehicle and interpolated between steps; motorbikes lean into bends. Cars and vans carry

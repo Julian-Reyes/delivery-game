@@ -24,6 +24,8 @@ export interface Vehicle {
   segment: number;
   offset: number;
   forward: boolean;
+  /** The road it will take at the end of this one, chosen early so it can see what is there. */
+  next: RoadEdge | null;
   speed: number;
   /** For cars on the avenue: 0 the inner lane, 1 the outer. */
   lane: number;
@@ -74,6 +76,8 @@ const LOOK_AHEAD = 16;
 const CORRIDOR: Record<VehicleKind, number> = { car: 1.8, van: 1.8, bike: 1.1 };
 const DEADLOCK_SECONDS = 2.5;
 const PUSH_SECONDS = 1.5;
+/** Another vehicle ahead counts as the car in front in a queue when this well lined up. */
+const QUEUE_FACING = 0.9;
 
 /** Distance to the right of the centreline a vehicle drives at. */
 function laneOffset(vehicle: Pick<Vehicle, 'kind' | 'lane'>, edge: RoadEdge): number {
@@ -139,9 +143,12 @@ export class Traffic {
       vehicle.prevLean = vehicle.lean;
     }
     for (const vehicle of this.vehicles) {
-      const forTraffic = Math.min(this.cruise(vehicle), this.room(vehicle, null));
+      const traffic = this.ahead(vehicle);
+      const forTraffic = Math.min(this.cruise(vehicle), this.stoppingSpeed(vehicle, traffic.clear));
       const forPlayer = this.room(vehicle, player);
-      if (forTraffic < 0.2 && vehicle.speed < 0.5) vehicle.blocked += dt;
+      // Waiting in a queue behind someone going the same way is not a deadlock: only
+      // traffic crossing in front can lock up for good.
+      if (forTraffic < 0.2 && vehicle.speed < 0.5 && !traffic.queued) vehicle.blocked += dt;
       else vehicle.blocked = 0;
       if (vehicle.blocked > DEADLOCK_SECONDS) {
         vehicle.pushing = PUSH_SECONDS;
@@ -202,38 +209,79 @@ export class Traffic {
     return speed;
   }
 
+  /** The most speed the vehicle can carry and still stop behind the player. */
+  private room(vehicle: Vehicle, player: { x: number; z: number }): number {
+    const fx = Math.sin(vehicle.heading);
+    const fz = Math.cos(vehicle.heading);
+    const dx = player.x - vehicle.x;
+    const dz = player.z - vehicle.z;
+    const ahead = dx * fx + dz * fz;
+    if (ahead <= 0 || ahead > LOOK_AHEAD) return Infinity;
+    if (Math.abs(dx * fz - dz * fx) > CORRIDOR[vehicle.kind]) return Infinity;
+    return this.stoppingSpeed(vehicle, ahead - 1.2);
+  }
+
+  /** The most speed that still stops `clear` metres on, keeping the vehicle's gap. */
+  private stoppingSpeed(vehicle: Vehicle, clear: number): number {
+    if (!Number.isFinite(clear)) return Infinity;
+    return Math.max(0, (clear - GAP[vehicle.kind] * 0.5) * 1.2);
+  }
+
   /**
-   * The most speed the vehicle can carry and still stop behind what is ahead: other
-   * traffic, or with `player` given, only the player.
+   * Room to the nearest vehicle in the way: straight ahead (going the same way, or crossing
+   * in front), or just round the corner at the start of the road it turns into next, which
+   * a straight look ahead misses while it turns. And whether that vehicle is the one in
+   * front in a queue, going the same way.
    */
-  private room(vehicle: Vehicle, player: { x: number; z: number } | null): number {
+  private ahead(vehicle: Vehicle): { clear: number; queued: boolean } {
     const fx = Math.sin(vehicle.heading);
     const fz = Math.cos(vehicle.heading);
     const corridor = CORRIDOR[vehicle.kind];
     let clear = Infinity;
-    const consider = (x: number, z: number, ownLength: number): void => {
-      const dx = x - vehicle.x;
-      const dz = z - vehicle.z;
+    let queued = false;
+    for (const other of this.vehicles) {
+      if (other === vehicle) continue;
+      const facing = Math.cos(other.heading - vehicle.heading);
+      if (facing < -0.5) continue;
+      const dx = other.x - vehicle.x;
+      const dz = other.z - vehicle.z;
       const ahead = dx * fx + dz * fz;
-      if (ahead <= 0 || ahead > LOOK_AHEAD) return;
-      const across = Math.abs(dx * fz - dz * fx);
-      if (across > corridor) return;
-      clear = Math.min(clear, ahead - ownLength);
-    };
-    if (player) {
-      consider(player.x, player.z, 1.2);
-    } else {
-      for (const other of this.vehicles) {
-        if (other === vehicle) continue;
-        // Only what is in the way: going the same way, or crossing in front.
-        const facing = Math.cos(other.heading - vehicle.heading);
-        if (facing < -0.5) continue;
-        consider(other.x, other.z, other.kind === 'bike' ? 1 : 2.2);
+      if (ahead <= 0 || ahead > LOOK_AHEAD) continue;
+      if (Math.abs(dx * fz - dz * fx) > corridor) continue;
+      const room = ahead - (other.kind === 'bike' ? 1 : 2.2);
+      if (room < clear) {
+        clear = room;
+        queued = facing > QUEUE_FACING;
       }
     }
-    if (!Number.isFinite(clear)) return Infinity;
-    const gap = GAP[vehicle.kind];
-    return Math.max(0, (clear - gap * 0.5) * 1.2);
+    const toEnd = this.distanceToEnd(vehicle);
+    if (toEnd < LOOK_AHEAD) {
+      const node = vehicle.forward ? vehicle.edge.to : vehicle.edge.from;
+      const next = this.upcoming(vehicle, node);
+      const corner = this.graph.getNode(node);
+      for (const other of this.vehicles) {
+        // Only those heading on away from the corner, in the lane it will join.
+        if (other === vehicle || other.edge !== next || other.forward !== (next.from === node))
+          continue;
+        const room = toEnd + Math.hypot(other.x - corner.x, other.z - corner.z) - 2.2;
+        if (room < clear) {
+          clear = room;
+          queued = true;
+        }
+      }
+    }
+    return { clear, queued };
+  }
+
+  /** The road the vehicle will take at `node`, the end of its current one; picked once. */
+  private upcoming(vehicle: Vehicle, node: number): RoadEdge {
+    if (vehicle.next) return vehicle.next;
+    const options = this.graph
+      .edgesAt(node)
+      .map((id) => this.graph.getEdge(id))
+      .filter((edge) => edge !== vehicle.edge && this.allowed(vehicle, edge));
+    vehicle.next = options[Math.floor(this.random() * options.length)] ?? vehicle.edge;
+    return vehicle.next;
   }
 
   private distanceToEnd(vehicle: Vehicle): number {
@@ -308,17 +356,13 @@ export class Traffic {
         return;
       }
     }
-    const options = this.graph
-      .edgesAt(node)
-      .map((id) => this.graph.getEdge(id))
-      .filter((edge) => edge !== vehicle.edge && this.allowed(vehicle, edge));
-    const next = options[Math.floor(this.random() * options.length)];
-    this.enter(vehicle, next ?? vehicle.edge, node);
+    this.enter(vehicle, this.upcoming(vehicle, node), node);
   }
 
   /** Start along `edge` away from `node`. */
   private enter(vehicle: Vehicle, edge: RoadEdge, node: number): void {
     vehicle.edge = edge;
+    vehicle.next = null;
     vehicle.forward = edge.from === node;
     vehicle.segment = vehicle.forward ? 0 : edge.points.length - 2;
     vehicle.offset = vehicle.forward ? 0 : segmentLength(edge, vehicle.segment);
@@ -366,6 +410,7 @@ export class Traffic {
         segment,
         offset: segmentLength(edge, segment) * this.random(),
         forward: this.random() < 0.5,
+        next: null,
         speed: 0,
         lane: this.random() < 0.5 ? 0 : 1,
         blocked: 0,

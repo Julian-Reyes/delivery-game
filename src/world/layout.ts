@@ -244,4 +244,9 @@ export const RAMPS: readonly Ramp[] = [
   { x: -32, z: 69, heading: Math.PI, length: 5, width: 2.6, height: 1.2 },
 ];
 
-export const SPAWN = { x: -30 + 2, z: -86, heading: 0 } as const;
+/**
+ * Facing north (+z) on the street at x = -30, in the right-hand lane: +x is on the left in
+ * this world, so that is the -x side. Traffic drives on the right and always stops for the
+ * player, so a start in the oncoming lane left cars queued nose to nose with the bike.
+ */
+export const SPAWN = { x: -30 - 2, z: -86, heading: 0 } as const;

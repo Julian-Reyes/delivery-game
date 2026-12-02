@@ -73,6 +73,26 @@ describe('traffic', () => {
     expect(car.speed).toBeLessThan(0.5);
   });
 
+  it('starts the player in the right-hand lane, where traffic queues behind, not into it', () => {
+    const traffic = new Traffic(graph, { seed: 1, cars: 22, bikes: 30, avoid: SPAWN });
+    let oncoming = 0;
+    let piled = 0;
+    for (let t = 0; t < 60; t += DT) {
+      traffic.step(DT, SPAWN);
+      const waiting = traffic.vehicles.filter(
+        (v) => v.speed < 0.1 && Math.hypot(v.x - SPAWN.x, v.z - SPAWN.z) < 25,
+      );
+      // Nothing stops nose to nose with the bike...
+      oncoming += waiting.filter((v) => Math.cos(v.heading - SPAWN.heading) < -0.5).length;
+      // ...and a queue behind it stays a queue, not a heap of cars in one place.
+      for (const [i, a] of waiting.entries()) {
+        for (const b of waiting.slice(i + 1)) if (Math.hypot(a.x - b.x, a.z - b.z) < 3) piled++;
+      }
+    }
+    expect(oncoming).toBe(0);
+    expect(piled).toBe(0);
+  });
+
   it('brings cars back out of the other tunnel', () => {
     const traffic = new Traffic(graph, { seed: 6, cars: 20, bikes: 0, avoid: SPAWN });
     const tunnels = graph.nodes.filter((node) => node.boundary);
